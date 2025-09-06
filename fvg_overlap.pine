@@ -1,0 +1,192 @@
+//@version=6
+indicator("FVG Consecutive Zones - Correct", overlay=true, max_boxes_count=500)
+
+// Inputs - Display Settings
+removeFilled = input.bool(false, "Remove Filled Zones", group="Display")
+maxZones = input.int(20, "Maximum Zones to Display", minval=1, maxval=100, group="Display")
+
+// Settings
+minFVGSize = input.float(0.0, "Min FVG Size (% of ATR)", minval=0, maxval=5, step=0.1, group="Settings") / 100
+
+// Colors
+bearishColor = input.color(color.new(color.red, 60), "Bearish Zone Color", group="Colors")
+bullishColor = input.color(color.new(color.green, 60), "Bullish Zone Color", group="Colors")
+
+// Debug
+showDebug = input.bool(false, "Show Debug Labels", group="Debug")
+showFVGsDebug = input.bool(false, "Show FVGs (Debug Only)", group="Debug")
+
+// ATR for minimum size filter
+atr = ta.atr(14)
+minSize = atr * minFVGSize
+
+// Type to store zone data
+type Zone
+    box zoneBox
+    float top
+    float bottom
+    int startBar
+    bool isBearish
+    bool isFilled
+
+// Arrays to store zones
+var array<Zone> zones = array.new<Zone>()
+
+// Variables to track last FVG for consecutive check
+var bool lastWasBearishFVG = false
+var bool lastWasBullishFVG = false
+var float lastBearishTop = na
+var float lastBearishBottom = na
+var float lastBullishTop = na
+var float lastBullishBottom = na
+var int lastBearishBar = na
+var int lastBullishBar = na
+
+// Function to create zone
+createZone(float top, float bottom, bool isBearish, int startBar) =>
+    if top > bottom
+        zoneColor = isBearish ? bearishColor : bullishColor
+        
+        newBox = box.new(startBar, top, bar_index, bottom)
+        box.set_bgcolor(newBox, zoneColor)
+        box.set_border_color(newBox, na)
+        box.set_extend(newBox, extend.right)
+        
+        if showDebug
+            label.new(startBar, (top + bottom) / 2, 
+                     (isBearish ? "BEAR" : "BULL") + "\n" + str.tostring(top, "#.##") + "\n" + str.tostring(bottom, "#.##"), 
+                     style=label.style_label_left, color=zoneColor, textcolor=color.white, size=size.small)
+        
+        newZone = Zone.new(newBox, top, bottom, startBar, isBearish, false)
+        array.push(zones, newZone)
+        
+        if array.size(zones) > maxZones
+            oldZone = array.shift(zones)
+            box.delete(oldZone.zoneBox)
+
+// Detect current Bearish FVG (gap between low[2] and high[0])
+currentBearishFVG = false
+currentBearishTop = 0.0
+currentBearishBottom = 0.0
+
+if bar_index >= 2
+    if low[2] > high[0] and (low[2] - high[0]) > minSize
+        currentBearishFVG := true
+        currentBearishTop := low[2]
+        currentBearishBottom := high[0]
+        
+        // Debug: Show current FVG
+        if showFVGsDebug
+            box2 = box.new(bar_index - 2, currentBearishTop, bar_index, currentBearishBottom)
+            box.set_bgcolor(box2, color.new(color.red, 90))
+            box.set_border_color(box2, color.red)
+            label.new(bar_index - 1, currentBearishTop, "FVG", style=label.style_label_down, color=color.red, size=size.tiny)
+
+// Detect current Bullish FVG (gap between high[2] and low[0])
+currentBullishFVG = false
+currentBullishTop = 0.0
+currentBullishBottom = 0.0
+
+if bar_index >= 2
+    if low[0] > high[2] and (low[0] - high[2]) > minSize
+        currentBullishFVG := true
+        currentBullishTop := low[0]
+        currentBullishBottom := high[2]
+        
+        // Debug: Show current FVG
+        if showFVGsDebug
+            box2 = box.new(bar_index - 2, currentBullishTop, bar_index, currentBullishBottom)
+            box.set_bgcolor(box2, color.new(color.green, 90))
+            box.set_border_color(box2, color.green)
+            label.new(bar_index - 1, currentBullishBottom, "FVG", style=label.style_label_up, color=color.green, size=size.tiny)
+
+// Check for consecutive Bearish FVGs
+if currentBearishFVG
+    // Check if last bar also had a bearish FVG (consecutive)
+    if lastWasBearishFVG and (bar_index - lastBearishBar) == 1
+        // Two consecutive bearish FVGs detected!
+        // Calculate zone between them
+        zoneTop = 0.0
+        zoneBottom = 0.0
+        
+        // If current FVG is above last FVG
+        if currentBearishBottom > lastBearishTop
+            zoneTop := currentBearishBottom
+            zoneBottom := lastBearishTop
+        // If last FVG is above current FVG
+        else if lastBearishBottom > currentBearishTop
+            zoneTop := lastBearishBottom
+            zoneBottom := currentBearishTop
+        // If FVGs overlap
+        else
+            zoneTop := math.min(lastBearishTop, currentBearishTop)
+            zoneBottom := math.max(lastBearishBottom, currentBearishBottom)
+        
+        if zoneTop > zoneBottom
+            createZone(zoneTop, zoneBottom, true, bar_index - 1)
+    
+    // Update last bearish FVG info
+    lastWasBearishFVG := true
+    lastBearishTop := currentBearishTop
+    lastBearishBottom := currentBearishBottom
+    lastBearishBar := bar_index
+else
+    lastWasBearishFVG := false
+
+// Check for consecutive Bullish FVGs
+if currentBullishFVG
+    // Check if last bar also had a bullish FVG (consecutive)
+    if lastWasBullishFVG and (bar_index - lastBullishBar) == 1
+        // Two consecutive bullish FVGs detected!
+        // Calculate zone between them
+        zoneTop = 0.0
+        zoneBottom = 0.0
+        
+        // If current FVG is above last FVG
+        if currentBullishBottom > lastBullishTop
+            zoneTop := currentBullishBottom
+            zoneBottom := lastBullishTop
+        // If last FVG is above current FVG
+        else if lastBullishBottom > currentBullishTop
+            zoneTop := lastBullishBottom
+            zoneBottom := currentBullishTop
+        // If FVGs overlap
+        else
+            zoneTop := math.min(lastBullishTop, currentBullishTop)
+            zoneBottom := math.max(lastBullishBottom, currentBullishBottom)
+        
+        if zoneTop > zoneBottom
+            createZone(zoneTop, zoneBottom, false, bar_index - 1)
+    
+    // Update last bullish FVG info
+    lastWasBullishFVG := true
+    lastBullishTop := currentBullishTop
+    lastBullishBottom := currentBullishBottom
+    lastBullishBar := bar_index
+else
+    lastWasBullishFVG := false
+
+// Check if zones are filled
+checkZoneFilled(Zone zone) =>
+    isFilled = false
+    if zone.isBearish
+        isFilled := high >= zone.top or close >= zone.top
+    else
+        isFilled := low <= zone.bottom or close <= zone.bottom
+    isFilled
+
+// Process existing zones
+if array.size(zones) > 0
+    for i = array.size(zones) - 1 to 0
+        zone = array.get(zones, i)
+        
+        if not zone.isFilled
+            if checkZoneFilled(zone)
+                zone.isFilled := true
+                
+                if removeFilled
+                    box.delete(zone.zoneBox)
+                    array.remove(zones, i)
+                else
+                    box.set_right(zone.zoneBox, bar_index)
+                    box.set_extend(zone.zoneBox, extend.none)
